@@ -1,0 +1,7 @@
+<Project>
+  <!-- Pin only the shipped .NET runtime packs, never the Windows SDK reference pack. -->
+  <ItemGroup Condition="'$(InfinityRuntime)' != ''">
+    <KnownFrameworkReference Update="Microsoft.NETCore.App;Microsoft.WindowsDesktop.App;Microsoft.WindowsDesktop.App.WPF;Microsoft.WindowsDesktop.App.WindowsForms;Microsoft.AspNetCore.App"
+        LatestRuntimeFrameworkVersion="$(InfinityRuntime)" />
+  </ItemGroup>
+</Project>

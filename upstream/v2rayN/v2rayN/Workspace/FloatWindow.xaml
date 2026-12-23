@@ -1,0 +1,121 @@
+<Window x:Class="v2rayN.Workspace.FloatWindow" x:ClassModifier="internal"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="InfinityS · 网络悬浮窗" AllowsTransparency="True" WindowStyle="None" Background="Transparent"
+    ShowInTaskbar="False" ShowActivated="False" Topmost="True" ResizeMode="NoResize" Width="334" SizeToContent="Height"
+    UseLayoutRounding="True" TextOptions.TextFormattingMode="Display" FontFamily="Segoe UI, Microsoft YaHei UI"
+    FontSize="13" Foreground="{DynamicResource Ink}" PreviewKeyDown="OnKey" MouseRightButtonUp="HidePanel">
+  <Window.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="/v2rayN;component/Workspace/Primer.xaml"/>
+      </ResourceDictionary.MergedDictionaries>
+      <!-- A single alpha step keeps only the drag and command targets clickable in a layered HWND. -->
+      <SolidColorBrush x:Key="HitArea" Color="#01000000"/>
+      <Style x:Key="Choice" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+        <Setter Property="Margin" Value="0,3"/><Setter Property="Height" Value="30"/><Setter Property="FontSize" Value="13"/>
+        <Setter Property="MaxDropDownHeight" Value="180"/>
+      </Style>
+      <Style x:Key="TinyIcon" TargetType="Button" BasedOn="{StaticResource GlyphButton}">
+        <Setter Property="Width" Value="27"/><Setter Property="Height" Value="26"/><Setter Property="FontSize" Value="13"/>
+        <Setter Property="Background" Value="{StaticResource HitArea}"/>
+      </Style>
+      <Style x:Key="QuickAction" TargetType="Button" BasedOn="{StaticResource Link}">
+        <Setter Property="Background" Value="{StaticResource HitArea}"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+      </Style>
+    </ResourceDictionary>
+  </Window.Resources>
+  <StackPanel x:Name="Card" Width="334">
+    <Grid>
+      <Border x:Name="Glass" Background="{DynamicResource Panel}" CornerRadius="13" Opacity="0" IsHitTestVisible="False"/>
+      <StackPanel Name="Readings" TextElement.Foreground="{DynamicResource Ink}" Margin="14,8,14,9">
+        <DockPanel>
+          <Button x:Name="Dismiss" DockPanel.Dock="Right" Content="&#xE711;" ToolTip="仅隐藏悬浮窗，不停止服务" AutomationProperties.Name="隐藏悬浮窗" Style="{StaticResource TinyIcon}" Click="HidePanel"/>
+          <Button x:Name="ShowShell" DockPanel.Dock="Right" Content="&#xE8A7;" ToolTip="打开工作台" AutomationProperties.Name="打开工作台" Style="{StaticResource TinyIcon}" Click="OpenShell"/>
+          <Button x:Name="LockButton" DockPanel.Dock="Right" Style="{StaticResource TinyIcon}" Click="ToggleLock"/>
+          <Grid x:Name="Grip" Background="{StaticResource HitArea}" Cursor="SizeAll" MouseLeftButtonDown="DragHeader" MouseMove="MoveHeader" MouseLeftButtonUp="ReleaseHeader" LostMouseCapture="EndHeaderDrag" ToolTip="拖动移动，双击打开工作台">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <TextBlock FontFamily="{StaticResource Icons}" Text="&#xE701;" FontSize="15" Foreground="{DynamicResource Accent}" Margin="0,0,7,0"/>
+            <TextBlock x:Name="NetworkName" Grid.Column="1" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis"/>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Margin="8,0,8,0">
+              <Ellipse x:Name="Dot" Width="6" Height="6" Margin="0,0,5,0"/>
+              <TextBlock x:Name="StateLabel" FontSize="12" Foreground="{DynamicResource Muted}"/>
+            </StackPanel>
+          </Grid>
+        </DockPanel>
+        <Grid Margin="0,7,0,7" Typography.NumeralAlignment="Tabular" ToolTip="当前 Wi-Fi 网卡的总收发速度，包含其他应用">
+          <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <DockPanel>
+            <TextBlock Text="↓" FontSize="17" Margin="0,0,6,0" Foreground="{DynamicResource Download}"/>
+            <TextBlock Name="Down" AutomationProperties.Name="下载速度" FontWeight="SemiBold" FontSize="18"/>
+          </DockPanel>
+          <DockPanel Grid.Column="1" Margin="13,0,0,0">
+            <TextBlock Text="↑" FontSize="17" Margin="0,0,6,0" Foreground="{DynamicResource Upload}"/>
+            <TextBlock Name="Up" AutomationProperties.Name="上传速度" FontWeight="SemiBold" FontSize="18"/>
+          </DockPanel>
+        </Grid>
+        <DockPanel>
+          <TextBlock x:Name="Uptime" DockPanel.Dock="Right" Margin="8,0,0,0" Foreground="{DynamicResource Muted}" Typography.NumeralAlignment="Tabular" ToolTip="本次会话时长"/>
+          <TextBlock Text="节点" Foreground="{DynamicResource Muted}" Margin="0,0,8,0"/>
+          <TextBlock x:Name="NodeName" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+        <DockPanel x:Name="QuickActions" Margin="-6,9,0,0">
+          <Button Name="Power" DockPanel.Dock="Right" Click="PowerClick" Style="{StaticResource QuickAction}" MinWidth="82" FontSize="13"/>
+          <Button Name="Expand" Click="ToggleDetails" Style="{StaticResource QuickAction}" HorizontalAlignment="Left" AutomationProperties.Name="网络配置" ToolTip="修改网络方案、节点、字体颜色和透明度">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="&#xE713;" FontFamily="{StaticResource Icons}" Margin="0,0,7,0"/>
+              <TextBlock Name="PlanName" TextTrimming="CharacterEllipsis" MaxWidth="125" FontSize="13"/>
+              <TextBlock Name="Chevron" Margin="8,0,0,0" Text="&#xE70D;" FontFamily="{StaticResource Icons}" FontSize="11"/>
+            </StackPanel>
+          </Button>
+        </DockPanel>
+      </StackPanel>
+    </Grid>
+    <Border Name="Drawer" Background="{DynamicResource DrawerPanel}" Visibility="Collapsed" CornerRadius="11" Padding="14,7,14,11" Margin="0,2,0,0">
+      <StackPanel>
+        <StackPanel Name="ConfirmStop" Visibility="Collapsed" Margin="0,6,0,0">
+          <TextBlock Name="StopNote" TextWrapping="Wrap" MaxHeight="60" TextTrimming="CharacterEllipsis"/>
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+            <Button Name="Stay" Click="CancelStop" Content="取消" Height="30" Margin="0,0,8,0"/>
+            <Button Name="ExitNow" Click="AcceptStop" Content="确认退出" Style="{StaticResource Action}" Height="30"/>
+          </StackPanel>
+        </StackPanel>
+        <StackPanel Name="Details" Visibility="Collapsed" Margin="0,6,0,0">
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="78"/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <TextBlock Style="{StaticResource Caption}" Text="网络方案"/>
+            <ComboBox x:Name="Plans" Grid.Column="1" Style="{StaticResource Choice}" SelectionChanged="SetChoice" AutomationProperties.Name="网络方案"/>
+            <TextBlock Grid.Row="1" Style="{StaticResource Caption}" Text="启动连接"/>
+            <ComboBox x:Name="Before" Grid.Column="1" Grid.Row="1" Style="{StaticResource Choice}" SelectionChanged="SetChoice" AutomationProperties.Name="启动连接"/>
+            <TextBlock Grid.Row="2" Style="{StaticResource Caption}" Text="退出切换"/>
+            <ComboBox x:Name="After" Grid.Column="1" Grid.Row="2" Style="{StaticResource Choice}" SelectionChanged="SetChoice" AutomationProperties.Name="退出切换"/>
+            <TextBlock Grid.Row="3" Style="{StaticResource Caption}" Text="系统代理"/>
+            <ComboBox x:Name="Proxy" Grid.Column="1" Grid.Row="3" Style="{StaticResource Choice}" SelectionChanged="SetChoice" AutomationProperties.Name="系统代理"/>
+            <TextBlock Grid.Row="4" Style="{StaticResource Caption}" Text="切换节点"/>
+            <DockPanel Grid.Column="1" Grid.Row="4">
+              <Button Name="UseNode" Content="切换" Height="29" FontSize="12" Margin="6,0,0,0" DockPanel.Dock="Right" Click="SwitchNode"/>
+              <ComboBox x:Name="Nodes" DisplayMemberPath="Remarks" TextSearch.TextPath="Remarks" SelectionChanged="NodeChoice" Style="{StaticResource Choice}" AutomationProperties.Name="当前分组节点"/>
+            </DockPanel>
+          </Grid>
+          <DockPanel Margin="0,4,0,0">
+            <TextBlock Style="{StaticResource Caption}" Width="78" Text="字体颜色"/>
+            <ComboBox x:Name="FontTone" Style="{StaticResource Choice}" Width="112" SelectionChanged="PickTone" AutomationProperties.Name="字体颜色"/>
+            <Border Background="{DynamicResource Soft}" BorderBrush="{DynamicResource FieldLine}" BorderThickness="1" CornerRadius="5" Margin="7,3,0,3">
+              <DockPanel Margin="7,0,4,0">
+                <Ellipse Name="ToneSample" Width="13" Height="13" Stroke="{DynamicResource Line}" Margin="0,0,5,0"/>
+                <TextBox Name="ToneCode" Style="{x:Null}" Foreground="{DynamicResource Ink}" CaretBrush="{DynamicResource Ink}" Background="Transparent" BorderThickness="0" VerticalContentAlignment="Center" FontFamily="Consolas" FontSize="13" MaxLength="7" ToolTip="输入 #RRGGBB，按回车应用；留空跟随主题" AutomationProperties.Name="自定义字体颜色" KeyDown="ToneKey" LostFocus="CommitTone"/>
+              </DockPanel>
+            </Border>
+          </DockPanel>
+          <DockPanel Margin="0,7,0,3">
+            <TextBlock Style="{StaticResource Caption}" Width="78" Text="背景透明度"/>
+            <TextBlock Name="Percent" DockPanel.Dock="Right" Width="44" TextAlignment="Right"/>
+            <Slider x:Name="Transparency" Minimum="0" Value="100" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" ValueChanged="AdjustTransparency" LostMouseCapture="CommitTransparency" AutomationProperties.Name="悬浮窗背景透明度"/>
+          </DockPanel>
+          <TextBlock x:Name="Hint" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" FontSize="12" Margin="0,5,0,0"/>
+        </StackPanel>
+      </StackPanel>
+    </Border>
+  </StackPanel>
+</Window>
