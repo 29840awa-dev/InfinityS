@@ -1,4 +1,22 @@
-# InfinityS · Windows 代理客户端与 Wi-Fi 网络方案管理器
+<p align="center">
+  <img src="docs/infinitys.png" alt="InfinityS 软件图标" width="112" height="112">
+</p>
+
+<h1 align="center">InfinityS</h1>
+<p align="center"><strong>Windows 代理客户端与 Wi-Fi 网络方案管理器</strong></p>
+
+<p align="center">
+  <a href="https://github.com/ChibiShiori/InfinityS/releases/latest"><img alt="最新版本" src="https://img.shields.io/github/v/release/ChibiShiori/InfinityS?label=Release&amp;color=1677D2"></a>
+  <a href="https://github.com/ChibiShiori/InfinityS/releases"><img alt="发行文件总下载量" src="https://img.shields.io/github/downloads/ChibiShiori/InfinityS/total?label=Downloads&amp;color=137B63"></a>
+  <img alt="Windows 10 / 11 x64" src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-1677D2">
+  <a href="LICENSE"><img alt="GPL-3.0" src="https://img.shields.io/badge/License-GPL--3.0-595F69"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/ChibiShiori/InfinityS/releases/download/v1.0.0/InfinityS-1.0.0-windows-x64-setup.exe"><strong>下载 Windows x64 安装包</strong></a> ·
+  <a href="https://github.com/ChibiShiori/InfinityS/releases/download/v1.0.0/InfinityS-1.0.0-windows-x64-portable.zip">免安装便携版</a> ·
+  <a href="https://github.com/ChibiShiori/InfinityS/releases/download/v1.0.0/SHA256SUMS.txt">SHA-256 校验清单</a>
+</p>
 
 **在校园网、手机热点和家中 Wi-Fi 之间切换时，记住的不只是节点，还有什么时候换网、什么时候切回来。**
 
@@ -12,7 +30,7 @@ Windows x64 proxy client · Campus Wi-Fi profiles · Mobile hotspot data saver �
 
 适用 **Windows 10 2004（19041）及以上 / Windows 11，x64**。推荐使用仍受支持、已安装更新的系统版本。
 
-1. 在本仓库 **Releases → Latest** 的 Assets 下载 `InfinityS-1.0.0-windows-x64-setup.exe` 和 `SHA256SUMS.txt`。**不要下载绿色 Code 按钮下的源码当安装包。**
+1. 在[最新发行版](https://github.com/ChibiShiori/InfinityS/releases/latest)的 Assets 中下载 `InfinityS-1.0.0-windows-x64-setup.exe` 和 `SHA256SUMS.txt`。**不要下载绿色 Code 按钮下的源码当安装包。**
 2. 用下方命令校验后运行安装程序。它只为当前用户安装，创建桌面和开始菜单快捷方式，不自动运行、不启用代理、不写入开机启动项。
 3. 从快捷方式打开 **InfinityS**。先保留「默认方案 → 保持当前网络」，点击「启动服务」，进入「代理管理」添加你有权使用的节点或订阅，选中节点并按需开启系统代理。
 4. 想自动切换 Wi-Fi？先退出本次服务，再按下文设置方案。只想手动管理代理则不必配置网络方案。
