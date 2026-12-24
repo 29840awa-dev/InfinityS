@@ -51,7 +51,7 @@ public partial class Center
         prefs.FloatLeft is int left && prefs.FloatTop is int top ? (left, top) : null;
     void CaptureFloatPosition()
     {
-        if (FloatPanel?.CurrentPosition() is not { } pos) return;
+        if (FloatPanel?.PersistPosition() is not { } pos) return;
         prefs.FloatLeft = pos.Left;
         prefs.FloatTop = pos.Top;
     }

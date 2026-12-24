@@ -15,7 +15,7 @@ internal partial class FloatWindow : Window
     const double FallbackHeight = 140;
     readonly Center shell;
     bool reflecting, dragging, switching, pendingRestore, closed;
-    (int Left, int Top)? pendingTarget;
+    (int Left, int Top)? pendingTarget, drawerAnchor;
     HwndSource? source;
     FloatAction action;
     string exitTarget = "";
@@ -31,7 +31,7 @@ internal partial class FloatWindow : Window
         RestorePosition(shell.FloatPosition);
         SizeChanged += (_, _) =>
         {
-            if (pendingRestore && ActualWidth > 0 && ActualHeight > 0 && new WindowInteropHelper(this).Handle != IntPtr.Zero)
+            if (pendingRestore && ActualWidth > 0 && ActualHeight > 0)
                 ApplyPendingPosition(beforeLayout: false);
             else
                 FitScreen();
@@ -191,19 +191,26 @@ internal partial class FloatWindow : Window
     }
     void ShowDetails(bool open)
     {
-        CancelConfirmation();
+        ConfirmStop.Visibility = Visibility.Collapsed;
+        if (action == FloatAction.Exit) Power.IsEnabled = shell.IsEnabled;
         Details.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        Drawer.Visibility = Details.Visibility;
         Chevron.Text = open ? "\uE70E" : "\uE70D";
+        UpdateDrawerVisibility(open);
         if (open) RefreshChoices();
     }
     void PowerClick(object sender, RoutedEventArgs e)
     {
         if (!Power.IsEnabled) return;
         if (action != FloatAction.Exit) { shell.RunFloatAction(action); return; }
-        if (Details.Visibility == Visibility.Visible) ShowDetails(false);
+        if (Details.Visibility == Visibility.Visible)
+        {
+            Details.Visibility = Visibility.Collapsed;
+            Chevron.Text = "\uE70D";
+        }
         StopNote.Text = "退出客户端并停止服务？退出网络：" + exitTarget;
-        Drawer.Visibility = ConfirmStop.Visibility = Visibility.Visible; Power.IsEnabled = false; Stay.Focus();
+        ConfirmStop.Visibility = Visibility.Visible;
+        UpdateDrawerVisibility(true);
+        Power.IsEnabled = false; Stay.Focus();
     }
     void AcceptStop(object sender, RoutedEventArgs e)
     {
@@ -214,8 +221,19 @@ internal partial class FloatWindow : Window
     internal void CancelConfirmation()
     {
         ConfirmStop.Visibility = Visibility.Collapsed;
-        Drawer.Visibility = Details.Visibility;
+        UpdateDrawerVisibility(Details.Visibility == Visibility.Visible);
         if (action == FloatAction.Exit) Power.IsEnabled = shell.IsEnabled;
+    }
+    void UpdateDrawerVisibility(bool open)
+    {
+        bool wasOpen = Drawer.Visibility == Visibility.Visible;
+        if (open && !wasOpen && !dragging) drawerAnchor ??= CurrentPosition();
+        Drawer.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        if (!open && wasOpen && drawerAnchor is { } anchor)
+        {
+            drawerAnchor = null;
+            ScheduleRestoreAfterLayout(anchor);
+        }
     }
     void OnKey(object sender, KeyEventArgs e)
     {
@@ -342,6 +360,7 @@ internal partial class FloatWindow : Window
         if (!dragging) return;
         dragging = false;
         pendingRestore = false;
+        drawerAnchor = null;
         ClampCurrentPosition();
         SavePosition();
     }
@@ -374,6 +393,8 @@ internal partial class FloatWindow : Window
         return ((int)Math.Round(Left * dpi.DpiScaleX), (int)Math.Round(Top * dpi.DpiScaleY));
     }
 
+    internal (int Left, int Top)? PersistPosition() => drawerAnchor ?? CurrentPosition();
+
     void SavePosition()
     {
         if (CurrentPosition() is { } pos) shell.SaveFloatPosition(pos.Left, pos.Top);
@@ -382,10 +403,26 @@ internal partial class FloatWindow : Window
     internal void RestorePosition((int Left, int Top)? saved)
     {
         if (closed) return;
+        drawerAnchor = Drawer.Visibility == Visibility.Visible ? saved : null;
         pendingTarget = saved;
         pendingRestore = true;
         ApplyPendingPosition(beforeLayout: ActualHeight <= 0);
     }
+
+    void ScheduleRestoreAfterLayout((int Left, int Top) anchor)
+    {
+        if (closed) return;
+        pendingTarget = anchor;
+        pendingRestore = true;
+        Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
+        {
+            if (pendingRestore && !closed && !dragging)
+                ApplyPendingPosition(beforeLayout: false);
+        }));
+    }
+
+    double CurrentLogicalHeight() =>
+        ActualHeight > 0 ? ActualHeight : (double.IsFinite(Height) && Height > 0 ? Height : FallbackHeight);
 
     void ApplyPendingPosition(bool beforeLayout)
     {
@@ -395,14 +432,15 @@ internal partial class FloatWindow : Window
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero)
         {
-            double logicalHeight = ActualHeight > 0 ? ActualHeight : FallbackHeight;
+            double logicalHeight = CurrentLogicalHeight();
             var (px, py) = ResolvePosition(pendingTarget?.Left, pendingTarget?.Top, logicalWidth, logicalHeight, displays);
             var dpi = VisualTreeHelper.GetDpi(this);
             Left = px / dpi.DpiScaleX;
             Top = py / dpi.DpiScaleY;
+            if (!beforeLayout) pendingRestore = false;
             return;
         }
-        double height = beforeLayout ? (ActualHeight > 0 ? ActualHeight : 1) : (ActualHeight > 0 ? ActualHeight : FallbackHeight);
+        double height = beforeLayout ? (ActualHeight > 0 ? ActualHeight : 1) : CurrentLogicalHeight();
         var (x, y) = ResolvePosition(pendingTarget?.Left, pendingTarget?.Top, logicalWidth, height, displays);
         if (!GetWindowRect(hwnd, out var rect) || rect.Left != x || rect.Top != y)
             SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0, NoSizeOrderOrActivation);
@@ -421,7 +459,7 @@ internal partial class FloatWindow : Window
         var displays = GetDisplays();
         if (displays.Count == 0) return;
         double logicalWidth = ActualWidth > 0 ? ActualWidth : Width;
-        double logicalHeight = ActualHeight > 0 ? ActualHeight : FallbackHeight;
+        double logicalHeight = CurrentLogicalHeight();
         var hwnd = new WindowInteropHelper(this).Handle;
         if (hwnd != IntPtr.Zero)
         {

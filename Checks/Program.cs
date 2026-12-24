@@ -699,6 +699,48 @@ internal static class Tests
             Toggle(false); Toggle(true); f=v.FloatPanel!;
             Check(f.CurrentPosition()==(466,360),"reopening after resolution shrink clamps saved position onto visible area");
             v.Close();
+
+            // Expanding settings near the bottom edge shifts up to fit, and collapsing restores the pre-expansion anchor.
+            currentDisplays=single;
+            v=new Center(store,()=>{},()=>{},true);
+            Toggle(true); f=v.FloatPanel!;
+            var clampMethod=typeof(FloatWindow).GetMethod("ClampCurrentPosition",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!;
+            var applyPending=typeof(FloatWindow).GetMethod("ApplyPendingPosition",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!;
+            var pendingField=typeof(FloatWindow).GetField("pendingRestore",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!;
+            void SimulateLayout(FloatWindow fw,double h)
+            {
+                fw.Height=h;
+                if ((bool)pendingField.GetValue(fw)!) applyPending.Invoke(fw,[false]);
+                else clampMethod.Invoke(fw,null);
+            }
+            SimulateLayout(f,140);
+            MoveTo(f,1586,900); EndDrag(f);
+            Check(f.CurrentPosition()==(1586,900),"bottom-edge float starts at saved anchor");
+            Click(f.Expand);
+            SimulateLayout(f,460);
+            Check(f.CurrentPosition()!.Value.Top<900,"expanding drawer near bottom shifts overlay upward into work area");
+            Click(f.Expand);
+            SimulateLayout(f,140);
+            Check(f.CurrentPosition()==(1586,900),"collapsing drawer restores overlay to its pre-expansion bottom position");
+
+            // Dragging while expanded replaces the anchor so collapsing keeps the new position.
+            Click(f.Expand);
+            SimulateLayout(f,460);
+            MoveTo(f,500,200); EndDrag(f);
+            Click(f.Expand);
+            SimulateLayout(f,140);
+            Check(f.CurrentPosition()==(500,200),"dragging while drawer is open clears anchor and keeps new position after collapse");
+
+            // Hiding while expanded persists the original pre-expansion anchor, not the temporary shifted-up position.
+            MoveTo(f,1586,900); EndDrag(f);
+            Click(f.Expand);
+            SimulateLayout(f,460);
+            Check(f.CurrentPosition()!.Value.Top<900,"expanded drawer is temporarily shifted upward before hide");
+            Click(f.Dismiss);
+            var afterExpandedDismiss=store.Load();
+            Check(afterExpandedDismiss.FloatLeft==1586 && afterExpandedDismiss.FloatTop==900,
+                "hiding while expanded persists pre-expansion anchor instead of shifted position");
+            v.Close();
         }
         finally { FloatWindow.DisplayOverride=null; }
     }
