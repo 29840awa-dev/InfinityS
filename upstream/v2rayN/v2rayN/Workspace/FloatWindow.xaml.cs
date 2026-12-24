@@ -14,8 +14,9 @@ internal partial class FloatWindow : Window
     const uint NoSizeOrderOrActivation = 0x0001 | 0x0004 | 0x0010;
     const double FallbackHeight = 140;
     readonly Center shell;
-    bool reflecting, dragging, switching, pendingRestore, closed;
+    bool reflecting, dragging, dragStarted, dragMoved, switching, pendingRestore, restoringAnchor, closed;
     (int Left, int Top)? pendingTarget, drawerAnchor;
+    int restoreToken;
     HwndSource? source;
     FloatAction action;
     string exitTarget = "";
@@ -31,14 +32,16 @@ internal partial class FloatWindow : Window
         RestorePosition(shell.FloatPosition);
         SizeChanged += (_, _) =>
         {
-            if (pendingRestore && ActualWidth > 0 && ActualHeight > 0)
+            if (dragging) return;
+            if (pendingRestore && ActualWidth > 0 && ActualHeight > 0 && new WindowInteropHelper(this).Handle != IntPtr.Zero)
                 ApplyPendingPosition(beforeLayout: false);
             else
                 FitScreen();
         };
         Loaded += (_, _) =>
         {
-            if (pendingRestore && ActualWidth > 0 && ActualHeight > 0)
+            if (dragging) return;
+            if (pendingRestore && ActualWidth > 0 && ActualHeight > 0 && new WindowInteropHelper(this).Handle != IntPtr.Zero)
                 ApplyPendingPosition(beforeLayout: false);
             else
                 FitScreen();
@@ -227,12 +230,20 @@ internal partial class FloatWindow : Window
     void UpdateDrawerVisibility(bool open)
     {
         bool wasOpen = Drawer.Visibility == Visibility.Visible;
-        if (open && !wasOpen && !dragging) drawerAnchor ??= CurrentPosition();
+        if (open && !wasOpen && !dragging)
+        {
+            drawerAnchor ??= pendingRestore && pendingTarget is { } pending ? pending : CurrentPosition();
+            if (restoringAnchor)
+            {
+                pendingRestore = restoringAnchor = false;
+                restoreToken++;
+            }
+        }
         Drawer.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         if (!open && wasOpen && drawerAnchor is { } anchor)
         {
             drawerAnchor = null;
-            ScheduleRestoreAfterLayout(anchor);
+            if (!dragging) ScheduleRestoreAfterLayout(anchor);
         }
     }
     void OnKey(object sender, KeyEventArgs e)
@@ -345,6 +356,8 @@ internal partial class FloatWindow : Window
         var origin = PointToScreen(new Point());
         anchor.X -= (int)origin.X; anchor.Y -= (int)origin.Y;
         dragging = Grip.CaptureMouse();
+        dragStarted = dragging;
+        dragMoved = false;
     }
     void MoveHeader(object sender, MouseEventArgs e)
     {
@@ -352,14 +365,20 @@ internal partial class FloatWindow : Window
         if (e.LeftButton != MouseButtonState.Pressed) { Grip.ReleaseMouseCapture(); return; }
         if (!GetCursorPos(out var cursor) || (cursor.X == lastCursor.X && cursor.Y == lastCursor.Y)) return;
         if (SetWindowPos(dragHandle, IntPtr.Zero, cursor.X - anchor.X, cursor.Y - anchor.Y, 0, 0, NoSizeOrderOrActivation))
+        {
             lastCursor = cursor;
+            dragMoved = true;
+        }
     }
     void ReleaseHeader(object sender, MouseButtonEventArgs e) => Grip.ReleaseMouseCapture();
     void EndHeaderDrag(object sender, MouseEventArgs e)
     {
         if (!dragging) return;
-        dragging = false;
-        pendingRestore = false;
+        bool moved = !dragStarted || dragMoved;
+        dragging = dragStarted = dragMoved = false;
+        if (!moved) return;
+        pendingRestore = restoringAnchor = false;
+        restoreToken++;
         drawerAnchor = null;
         ClampCurrentPosition();
         SavePosition();
@@ -393,7 +412,13 @@ internal partial class FloatWindow : Window
         return ((int)Math.Round(Left * dpi.DpiScaleX), (int)Math.Round(Top * dpi.DpiScaleY));
     }
 
-    internal (int Left, int Top)? PersistPosition() => drawerAnchor ?? CurrentPosition();
+    internal (int Left, int Top)? PersistPosition()
+    {
+        if (closed || WindowState == WindowState.Minimized) return null;
+        if (drawerAnchor is { } anchor) return anchor;
+        if (pendingRestore && restoringAnchor && pendingTarget is { } pending) return pending;
+        return CurrentPosition();
+    }
 
     void SavePosition()
     {
@@ -403,9 +428,18 @@ internal partial class FloatWindow : Window
     internal void RestorePosition((int Left, int Top)? saved)
     {
         if (closed) return;
+        bool awaitingCollapse = restoringAnchor && Drawer.Visibility != Visibility.Visible;
         drawerAnchor = Drawer.Visibility == Visibility.Visible ? saved : null;
         pendingTarget = saved;
         pendingRestore = true;
+        restoringAnchor = awaitingCollapse;
+        if (awaitingCollapse)
+        {
+            ApplyPendingPosition(beforeLayout: true);
+            SchedulePendingFallback();
+            return;
+        }
+        restoreToken++;
         ApplyPendingPosition(beforeLayout: ActualHeight <= 0);
     }
 
@@ -414,9 +448,16 @@ internal partial class FloatWindow : Window
         if (closed) return;
         pendingTarget = anchor;
         pendingRestore = true;
+        restoringAnchor = true;
+        SchedulePendingFallback();
+    }
+
+    void SchedulePendingFallback()
+    {
+        int token = ++restoreToken;
         Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
         {
-            if (pendingRestore && !closed && !dragging)
+            if (token == restoreToken && pendingRestore && !closed && !dragging)
                 ApplyPendingPosition(beforeLayout: false);
         }));
     }
@@ -437,14 +478,14 @@ internal partial class FloatWindow : Window
             var dpi = VisualTreeHelper.GetDpi(this);
             Left = px / dpi.DpiScaleX;
             Top = py / dpi.DpiScaleY;
-            if (!beforeLayout) pendingRestore = false;
+            if (!beforeLayout) pendingRestore = restoringAnchor = false;
             return;
         }
         double height = beforeLayout ? (ActualHeight > 0 ? ActualHeight : 1) : CurrentLogicalHeight();
         var (x, y) = ResolvePosition(pendingTarget?.Left, pendingTarget?.Top, logicalWidth, height, displays);
         if (!GetWindowRect(hwnd, out var rect) || rect.Left != x || rect.Top != y)
             SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0, NoSizeOrderOrActivation);
-        if (!beforeLayout && ActualWidth > 0 && ActualHeight > 0) pendingRestore = false;
+        if (!beforeLayout && ActualWidth > 0 && ActualHeight > 0) pendingRestore = restoringAnchor = false;
     }
 
     internal void FitScreen()

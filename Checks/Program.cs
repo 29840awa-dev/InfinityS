@@ -707,11 +707,20 @@ internal static class Tests
             var clampMethod=typeof(FloatWindow).GetMethod("ClampCurrentPosition",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!;
             var applyPending=typeof(FloatWindow).GetMethod("ApplyPendingPosition",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!;
             var pendingField=typeof(FloatWindow).GetField("pendingRestore",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!;
+            var dragStartedField=typeof(FloatWindow).GetField("dragStarted",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!;
+            var dragMovedField=typeof(FloatWindow).GetField("dragMoved",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance)!;
             void SimulateLayout(FloatWindow fw,double h)
             {
                 fw.Height=h;
                 if ((bool)pendingField.GetValue(fw)!) applyPending.Invoke(fw,[false]);
                 else clampMethod.Invoke(fw,null);
+            }
+            void ClickHeaderNoMove(FloatWindow fw)
+            {
+                dragField.SetValue(fw,true);
+                dragStartedField.SetValue(fw,true);
+                dragMovedField.SetValue(fw,false);
+                fw.Grip.RaiseEvent(new MouseEventArgs(Mouse.PrimaryDevice,0){ RoutedEvent=UIElement.LostMouseCaptureEvent });
             }
             SimulateLayout(f,140);
             MoveTo(f,1586,900); EndDrag(f);
@@ -719,9 +728,34 @@ internal static class Tests
             Click(f.Expand);
             SimulateLayout(f,460);
             Check(f.CurrentPosition()!.Value.Top<900,"expanding drawer near bottom shifts overlay upward into work area");
+
+            // Clicking or double-clicking the header without dragging must not wipe the anchor or overwrite network.json.
+            ClickHeaderNoMove(f);
+            var afterNoMoveClick=store.Load();
+            Check(afterNoMoveClick.FloatLeft==1586 && afterNoMoveClick.FloatTop==900,
+                "clicking header without moving while expanded does not overwrite saved anchor");
             Click(f.Expand);
             SimulateLayout(f,140);
             Check(f.CurrentPosition()==(1586,900),"collapsing drawer restores overlay to its pre-expansion bottom position");
+
+            // Re-opening the drawer before collapse layout finishes must retain the original anchor.
+            Click(f.Expand);
+            SimulateLayout(f,460);
+            Click(f.Expand);
+            Click(f.Expand);
+            SimulateLayout(f,460);
+            Click(f.Expand);
+            SimulateLayout(f,140);
+            Check(f.CurrentPosition()==(1586,900),"rapid collapse and re-expand before layout retains original bottom anchor");
+
+            // Locking while expanded collapses the drawer and restores the pre-expansion anchor.
+            Click(f.Expand);
+            SimulateLayout(f,460);
+            Click(f.LockButton);
+            SimulateLayout(f,140);
+            Check(f.Drawer.Visibility==Visibility.Collapsed && f.CurrentPosition()==(1586,900),
+                "locking while expanded collapses drawer and restores pre-expansion position");
+            Click(f.LockButton);
 
             // Dragging while expanded replaces the anchor so collapsing keeps the new position.
             Click(f.Expand);
@@ -740,7 +774,52 @@ internal static class Tests
             var afterExpandedDismiss=store.Load();
             Check(afterExpandedDismiss.FloatLeft==1586 && afterExpandedDismiss.FloatTop==900,
                 "hiding while expanded persists pre-expansion anchor instead of shifted position");
+
+            // ConfirmStop near the bottom restores on cancel, persists anchor if hidden then closed before layout, and restores on immediate reopen.
+            Toggle(true);
+            Click(f.Expand);
+            SimulateLayout(f,140);
+            Check(f.CurrentPosition()==(1586,900),"reopening hidden expanded drawer and collapsing still restores bottom anchor");
+            f.Refresh(FloatAction.Exit,"演示节点 01","Home",false);
+            Click(f.Power);
+            SimulateLayout(f,260);
+            Check(f.ConfirmStop.Visibility==Visibility.Visible && f.CurrentPosition()!.Value.Top<900,
+                "opening exit confirmation near bottom shifts overlay upward into work area");
+            Click(f.Stay);
+            SimulateLayout(f,140);
+            Check(f.CurrentPosition()==(1586,900),"cancelling exit confirmation restores overlay to bottom anchor");
+
+            Click(f.Power);
+            SimulateLayout(f,260);
+            Check(f.ConfirmStop.Visibility==Visibility.Visible && f.CurrentPosition()!.Value.Top<900,
+                "exit confirmation shifts up before hide-and-reopen test");
+            Click(f.Dismiss);
+            Toggle(true);
+            SimulateLayout(f,140);
+            Check(f.CurrentPosition()==(1586,900),"hiding during exit confirmation then immediately reopening restores bottom anchor after collapse layout");
+
+            f.Refresh(FloatAction.Exit,"演示节点 01","Home",false);
+            Click(f.Power);
+            SimulateLayout(f,260);
+            Check(f.ConfirmStop.Visibility==Visibility.Visible && f.CurrentPosition()!.Value.Top<900,
+                "exit confirmation shifts up before hide-and-close test");
+            Click(f.Dismiss);
             v.Close();
+            var afterConfirmHideClose=store.Load();
+            Check(afterConfirmHideClose.FloatLeft==1586 && afterConfirmHideClose.FloatTop==900 && f.PersistPosition()==null,
+                "exiting right after hiding exit confirmation before layout still persists bottom anchor and closed window reports null");
+
+            // Closing the app directly while settings drawer is expanded persists the pre-expansion anchor.
+            v=new Center(store,()=>{},()=>{},true);
+            Toggle(true); f=v.FloatPanel!;
+            SimulateLayout(f,140);
+            Click(f.Expand);
+            SimulateLayout(f,460);
+            Check(f.CurrentPosition()!.Value.Top<900,"expanded drawer shifts up before app exit");
+            v.Close();
+            var afterExpandedExit=store.Load();
+            Check(afterExpandedExit.FloatLeft==1586 && afterExpandedExit.FloatTop==900,
+                "closing app while drawer is expanded persists pre-expansion anchor");
         }
         finally { FloatWindow.DisplayOverride=null; }
     }
