@@ -6,11 +6,17 @@ using ServiceLib.Models.Dto;
 namespace v2rayN.Workspace;
 
 internal enum FloatAction { Start, Cancel, Exit, External, Wait }
+internal readonly record struct ScreenRect(int Left, int Top, int Right, int Bottom);
+internal readonly record struct DisplayArea(ScreenRect Work, double DpiX = 1, double DpiY = 1, bool Primary = false);
 
 internal partial class FloatWindow : Window
 {
+    const uint NoSizeOrderOrActivation = 0x0001 | 0x0004 | 0x0010;
+    const double FallbackHeight = 140;
     readonly Center shell;
-    bool reflecting, dragging, switching;
+    bool reflecting, dragging, switching, pendingRestore, closed;
+    (int Left, int Top)? pendingTarget;
+    HwndSource? source;
     FloatAction action;
     string exitTarget = "";
 
@@ -22,10 +28,57 @@ internal partial class FloatWindow : Window
         Transparency.Value = transparency;
         ApplyTransparency();
         ApplyLock();
-        var area = SystemParameters.WorkArea;
-        Left = Math.Max(area.Left, area.Right - Width - 18);
-        Top = area.Top + 48;
-        SizeChanged += (_, _) => FitScreen();
+        RestorePosition(shell.FloatPosition);
+        SizeChanged += (_, _) =>
+        {
+            if (pendingRestore && ActualWidth > 0 && ActualHeight > 0 && new WindowInteropHelper(this).Handle != IntPtr.Zero)
+                ApplyPendingPosition(beforeLayout: false);
+            else
+                FitScreen();
+        };
+        Loaded += (_, _) =>
+        {
+            if (pendingRestore && ActualWidth > 0 && ActualHeight > 0)
+                ApplyPendingPosition(beforeLayout: false);
+            else
+                FitScreen();
+        };
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible && !pendingRestore) FitScreen();
+        };
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        source = HwndSource.FromVisual(this) as HwndSource;
+        source?.AddHook(HandleWindowMessage);
+        if (pendingRestore) ApplyPendingPosition(beforeLayout: true);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        closed = true;
+        source?.RemoveHook(HandleWindowMessage);
+        source = null;
+        base.OnClosed(e);
+    }
+
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        if (!dragging && !closed) Dispatcher.BeginInvoke(new Action(FitScreen));
+    }
+
+    IntPtr HandleWindowMessage(IntPtr hwnd, int msg, IntPtr wp, IntPtr lp, ref bool handled)
+    {
+        const int WM_SETTINGCHANGE = 0x001A;
+        const int SPI_SETWORKAREA = 0x002F;
+        const int WM_DISPLAYCHANGE = 0x007E;
+        if (msg == WM_DISPLAYCHANGE || (msg == WM_SETTINGCHANGE && wp == (IntPtr)SPI_SETWORKAREA))
+            Dispatcher.BeginInvoke(new Action(FitScreen));
+        return IntPtr.Zero;
     }
 
     void ToggleLock(object sender, RoutedEventArgs e)
@@ -279,9 +332,8 @@ internal partial class FloatWindow : Window
     {
         if (!dragging) return;
         if (e.LeftButton != MouseButtonState.Pressed) { Grip.ReleaseMouseCapture(); return; }
-        const uint noSizeOrderOrActivation = 0x0001 | 0x0004 | 0x0010;
         if (!GetCursorPos(out var cursor) || (cursor.X == lastCursor.X && cursor.Y == lastCursor.Y)) return;
-        if (SetWindowPos(dragHandle, IntPtr.Zero, cursor.X - anchor.X, cursor.Y - anchor.Y, 0, 0, noSizeOrderOrActivation))
+        if (SetWindowPos(dragHandle, IntPtr.Zero, cursor.X - anchor.X, cursor.Y - anchor.Y, 0, 0, NoSizeOrderOrActivation))
             lastCursor = cursor;
     }
     void ReleaseHeader(object sender, MouseButtonEventArgs e) => Grip.ReleaseMouseCapture();
@@ -289,25 +341,199 @@ internal partial class FloatWindow : Window
     {
         if (!dragging) return;
         dragging = false;
-        FitScreen();
+        pendingRestore = false;
+        ClampCurrentPosition();
+        SavePosition();
     }
 
-    // Expanding a panel at the bottom edge must not put the controls behind the taskbar.
+    // Keep the overlay inside a visible monitor work area across drags, drawer expansion and display changes.
+    [StructLayout(LayoutKind.Sequential)]
+    struct NativeRect { public int Left, Top, Right, Bottom; }
     [StructLayout(LayoutKind.Sequential)]
     struct MonitorInfo { public int Size; public int Left,Top,Right,Bottom,WorkLeft,WorkTop,WorkRight,WorkBottom,Flags; }
-    [DllImport("user32.dll")] static extern IntPtr MonitorFromWindow(IntPtr hwnd, int flags);
+    delegate bool MonitorEnumProc(IntPtr monitor, IntPtr hdc, IntPtr rect, IntPtr data);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd, out NativeRect rect);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonitorEnumProc callback, IntPtr data);
     [DllImport("user32.dll", EntryPoint="GetMonitorInfoW")] static extern bool GetMonitorInfo(IntPtr monitor, ref MonitorInfo info);
-    void FitScreen()
+    [DllImport("shcore.dll")] static extern int GetDpiForMonitor(IntPtr monitor, int dpiType, out uint dpiX, out uint dpiY);
+
+    internal static Func<IReadOnlyList<DisplayArea>>? DisplayOverride;
+
+    internal (int Left, int Top)? CurrentPosition()
     {
-        if (!IsVisible || dragging) return;
-        var monitor = MonitorFromWindow(new WindowInteropHelper(this).Handle, 2);
-        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        if (!GetMonitorInfo(monitor, ref info)) return;
+        if (closed || WindowState == WindowState.Minimized) return null;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            if (IsIconic(hwnd) || !GetWindowRect(hwnd, out var rect)) return null;
+            return (rect.Left, rect.Top);
+        }
+        if (!double.IsFinite(Left) || !double.IsFinite(Top)) return null;
         var dpi = VisualTreeHelper.GetDpi(this);
-        var origin = PointToScreen(new Point());
-        double x = Math.Clamp(origin.X, info.WorkLeft, Math.Max(info.WorkLeft, info.WorkRight - ActualWidth*dpi.DpiScaleX));
-        double y = Math.Clamp(origin.Y, info.WorkTop, Math.Max(info.WorkTop, info.WorkBottom - ActualHeight*dpi.DpiScaleY));
-        if (x != origin.X) Left += (x-origin.X)/dpi.DpiScaleX;
-        if (y != origin.Y) Top += (y-origin.Y)/dpi.DpiScaleY;
+        return ((int)Math.Round(Left * dpi.DpiScaleX), (int)Math.Round(Top * dpi.DpiScaleY));
+    }
+
+    void SavePosition()
+    {
+        if (CurrentPosition() is { } pos) shell.SaveFloatPosition(pos.Left, pos.Top);
+    }
+
+    internal void RestorePosition((int Left, int Top)? saved)
+    {
+        if (closed) return;
+        pendingTarget = saved;
+        pendingRestore = true;
+        ApplyPendingPosition(beforeLayout: ActualHeight <= 0);
+    }
+
+    void ApplyPendingPosition(bool beforeLayout)
+    {
+        if (closed) return;
+        var displays = GetDisplays();
+        double logicalWidth = ActualWidth > 0 ? ActualWidth : Width;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == IntPtr.Zero)
+        {
+            double logicalHeight = ActualHeight > 0 ? ActualHeight : FallbackHeight;
+            var (px, py) = ResolvePosition(pendingTarget?.Left, pendingTarget?.Top, logicalWidth, logicalHeight, displays);
+            var dpi = VisualTreeHelper.GetDpi(this);
+            Left = px / dpi.DpiScaleX;
+            Top = py / dpi.DpiScaleY;
+            return;
+        }
+        double height = beforeLayout ? (ActualHeight > 0 ? ActualHeight : 1) : (ActualHeight > 0 ? ActualHeight : FallbackHeight);
+        var (x, y) = ResolvePosition(pendingTarget?.Left, pendingTarget?.Top, logicalWidth, height, displays);
+        if (!GetWindowRect(hwnd, out var rect) || rect.Left != x || rect.Top != y)
+            SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0, NoSizeOrderOrActivation);
+        if (!beforeLayout && ActualWidth > 0 && ActualHeight > 0) pendingRestore = false;
+    }
+
+    internal void FitScreen()
+    {
+        if (!IsVisible || dragging || closed) return;
+        ClampCurrentPosition();
+    }
+
+    void ClampCurrentPosition()
+    {
+        if (dragging || closed || WindowState == WindowState.Minimized) return;
+        var displays = GetDisplays();
+        if (displays.Count == 0) return;
+        double logicalWidth = ActualWidth > 0 ? ActualWidth : Width;
+        double logicalHeight = ActualHeight > 0 ? ActualHeight : FallbackHeight;
+        var hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd != IntPtr.Zero)
+        {
+            if (IsIconic(hwnd) || !GetWindowRect(hwnd, out var rect)) return;
+            var (x, y) = ResolvePosition(rect.Left, rect.Top, logicalWidth, logicalHeight, displays);
+            if (x != rect.Left || y != rect.Top)
+                SetWindowPos(hwnd, IntPtr.Zero, x, y, 0, 0, NoSizeOrderOrActivation);
+            return;
+        }
+        if (!double.IsFinite(Left) || !double.IsFinite(Top)) return;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        int currentX = (int)Math.Round(Left * dpi.DpiScaleX);
+        int currentY = (int)Math.Round(Top * dpi.DpiScaleY);
+        var (cx, cy) = ResolvePosition(currentX, currentY, logicalWidth, logicalHeight, displays);
+        if (cx != currentX) Left = cx / dpi.DpiScaleX;
+        if (cy != currentY) Top = cy / dpi.DpiScaleY;
+    }
+
+    IReadOnlyList<DisplayArea> GetDisplays()
+    {
+        if (DisplayOverride != null) return DisplayOverride();
+        var list = new List<DisplayArea>();
+        MonitorEnumProc collect = (monitor, _, _, _) =>
+        {
+            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            if (!GetMonitorInfo(monitor, ref info)) return true;
+            double dpiX = 1, dpiY = 1;
+            try
+            {
+                if (GetDpiForMonitor(monitor, 0, out uint x, out uint y) == 0 && x > 0 && y > 0)
+                {
+                    dpiX = x / 96d;
+                    dpiY = y / 96d;
+                }
+            }
+            catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) { }
+            list.Add(new DisplayArea(
+                new ScreenRect(info.WorkLeft, info.WorkTop, info.WorkRight, info.WorkBottom),
+                dpiX, dpiY, (info.Flags & 1) != 0));
+            return true;
+        };
+        EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, collect, IntPtr.Zero);
+        if (list.Count != 0) return list;
+        var area = SystemParameters.WorkArea;
+        var dpi = VisualTreeHelper.GetDpi(this);
+        return [new DisplayArea(
+            new ScreenRect(
+                (int)Math.Round(area.Left * dpi.DpiScaleX),
+                (int)Math.Round(area.Top * dpi.DpiScaleY),
+                (int)Math.Round(area.Right * dpi.DpiScaleX),
+                (int)Math.Round(area.Bottom * dpi.DpiScaleY)),
+            dpi.DpiScaleX, dpi.DpiScaleY, Primary: true)];
+    }
+
+    internal static (int Left, int Top) ResolvePosition(
+        int? savedLeft, int? savedTop, double logicalWidth, double logicalHeight, IReadOnlyList<DisplayArea> displays)
+    {
+        if (displays.Count == 0) return (savedLeft ?? 0, savedTop ?? 0);
+        var primary = displays[0];
+        foreach (var d in displays)
+        {
+            if (d.Primary) { primary = d; break; }
+        }
+        double width = Math.Max(1, double.IsFinite(logicalWidth) ? logicalWidth : 1);
+        double height = Math.Max(1, double.IsFinite(logicalHeight) ? logicalHeight : 1);
+        static double SafeDpi(double scale) => double.IsFinite(scale) && scale > 0 ? scale : 1;
+        static (int Width, int Height) PixelSize(double w, double h, DisplayArea d) =>
+            (Math.Max(1, (int)Math.Ceiling(w * SafeDpi(d.DpiX))),
+             Math.Max(1, (int)Math.Ceiling(h * SafeDpi(d.DpiY))));
+
+        if (savedLeft is not int sx || savedTop is not int sy)
+        {
+            var (pw, ph) = PixelSize(width, height, primary);
+            int marginX = (int)Math.Round(18 * SafeDpi(primary.DpiX));
+            int marginY = (int)Math.Round(48 * SafeDpi(primary.DpiY));
+            int maxLeft = Math.Max(primary.Work.Left, primary.Work.Right - pw);
+            int maxTop = Math.Max(primary.Work.Top, primary.Work.Bottom - ph);
+            int defaultLeft = Math.Clamp(primary.Work.Right - pw - marginX, primary.Work.Left, maxLeft);
+            int defaultTop = Math.Clamp(primary.Work.Top + marginY, primary.Work.Top, maxTop);
+            return (defaultLeft, defaultTop);
+        }
+
+        DisplayArea target = primary;
+        double bestOverlap = 0;
+        double bestDistSq = double.PositiveInfinity;
+        foreach (var d in displays)
+        {
+            var (dw, dh) = PixelSize(width, height, d);
+            double x1 = sx, y1 = sy, x2 = (double)sx + dw, y2 = (double)sy + dh;
+            double ox = Math.Max(0d, Math.Min(x2, d.Work.Right) - Math.Max(x1, d.Work.Left));
+            double oy = Math.Max(0d, Math.Min(y2, d.Work.Bottom) - Math.Max(y1, d.Work.Top));
+            double overlap = ox * oy / ((double)dw * dh);
+            if (overlap > bestOverlap || (overlap > 0 && overlap == bestOverlap && d.Primary && !target.Primary))
+            {
+                bestOverlap = overlap;
+                target = d;
+                continue;
+            }
+            if (bestOverlap > 0) continue;
+            double dx = Math.Max(0d, Math.Max(x1 - d.Work.Right, d.Work.Left - x2));
+            double dy = Math.Max(0d, Math.Max(y1 - d.Work.Bottom, d.Work.Top - y2));
+            double distSq = dx * dx + dy * dy;
+            if (distSq < bestDistSq || (distSq == bestDistSq && d.Primary && !target.Primary))
+            {
+                bestDistSq = distSq;
+                target = d;
+            }
+        }
+
+        var (tw, th) = PixelSize(width, height, target);
+        int clampedLeft = Math.Clamp(sx, target.Work.Left, Math.Max(target.Work.Left, target.Work.Right - tw));
+        int clampedTop = Math.Clamp(sy, target.Work.Top, Math.Max(target.Work.Top, target.Work.Bottom - th));
+        return (clampedLeft, clampedTop);
     }
 }

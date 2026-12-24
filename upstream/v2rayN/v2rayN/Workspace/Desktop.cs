@@ -47,9 +47,28 @@ public partial class Center
         return IntPtr.Zero;
     }
     internal FloatWindow? FloatPanel { get; private set; }
+    internal (int Left, int Top)? FloatPosition =>
+        prefs.FloatLeft is int left && prefs.FloatTop is int top ? (left, top) : null;
+    void CaptureFloatPosition()
+    {
+        if (FloatPanel?.CurrentPosition() is not { } pos) return;
+        prefs.FloatLeft = pos.Left;
+        prefs.FloatTop = pos.Top;
+    }
+    internal void SaveFloatPosition(int left, int top)
+    {
+        if (prefs.FloatLeft == left && prefs.FloatTop == top) return;
+        prefs.FloatLeft = left;
+        prefs.FloatTop = top;
+        Save();
+    }
     void UpdateFloat()
     {
-        if (!prefs.Float) { FloatPanel?.CancelConfirmation(); FloatPanel?.Hide(); return; }
+        if (!prefs.Float)
+        {
+            if (FloatPanel != null) { CaptureFloatPosition(); FloatPanel.CancelConfirmation(); FloatPanel.Hide(); }
+            return;
+        }
         if (FloatPanel == null)
         {
             FloatPanel = new FloatWindow(this,prefs.FloatTransparency) { Icon = Icon };
@@ -59,6 +78,10 @@ public partial class Center
                 if (closing) return;
                 args.Cancel = true; HideFloat();
             };
+        }
+        else if (!FloatPanel.IsVisible)
+        {
+            FloatPanel.RestorePosition(FloatPosition);
         }
         RefreshFloat();
         if (!preview && !FloatPanel.IsVisible) FloatPanel.Show();

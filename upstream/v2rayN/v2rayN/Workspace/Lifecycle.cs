@@ -306,7 +306,7 @@ public partial class Center
     }
     internal void Cleanup()
     {
-        if (closing || preview) return; closing = true; timer.Stop(); Save();
+        if (closing) return; closing = true; CaptureFloatPosition(); timer.Stop(); Save();
         logSubscription?.Dispose();StopIntro();UpdateFlow();
         DismissBurst(); traffic?.Dispose(); traffic=null;
         // Only FinishAsync restores profiles. After an unconfirmed exit, recover on next startup.

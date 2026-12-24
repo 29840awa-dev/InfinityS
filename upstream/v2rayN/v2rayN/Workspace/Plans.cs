@@ -49,6 +49,10 @@ internal sealed class Prefs
     public bool FloatLocked { get; set; }
     public int FloatTransparency { get; set; } = 100;
     public string FloatTextColor { get; set; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? FloatLeft { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? FloatTop { get; set; }
     public bool Motion { get; set; } = true;
     public bool Intro { get; set; } = true;
     public int PerSession { get; set; }
